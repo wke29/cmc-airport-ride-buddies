@@ -1,0 +1,51 @@
+// Run with PGLITE_MODULE pointing to an installed @electric-sql/pglite module.
+import fs from 'node:fs/promises';
+import assert from 'node:assert/strict';
+const {PGlite}=await import(process.env.PGLITE_MODULE||'@electric-sql/pglite');
+const db=new PGlite();
+const bootstrap=`create role anon; create role authenticated;
+create schema auth;
+create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz);
+create table auth.identities(user_id uuid,provider text,identity_data jsonb);
+create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
+grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;`;
+await db.exec(bootstrap);
+const schema=await fs.readFile(new URL('../supabase/schema.sql',import.meta.url),'utf8');
+const migration=await fs.readFile(new URL('../supabase/migrations/20261214_winter_break_events.sql',import.meta.url),'utf8');
+const base=schema.slice(0,schema.indexOf('-- Run once on the existing project BEFORE'));
+await db.exec(base);
+const ids=['11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222'];
+for(const [i,id] of ids.entries())await db.exec(`insert into auth.users values('${id}','test${i}@students.claremontmckenna.edu',now());
+insert into auth.identities values('${id}','google','{"email":"test${i}@students.claremontmckenna.edu","email_verified":true}');
+insert into public.profiles values('${id}','Test ${i}','(202) 555-0100',true);
+insert into public.rides(user_id,direction,airport,date,time,comments,status) values('${id}','outbound','LAX','2026-11-24','12:00','preserve me','full');`);
+const before=(await db.query('select * from public.rides order by user_id')).rows;
+await db.exec(migration);
+await db.exec(migration); // safe to rerun
+const after=(await db.query('select * from public.rides order by user_id')).rows;
+assert.deepEqual(after.map(({event_id,...r})=>r),before);
+assert.ok(after.every(r=>r.event_id==='thanksgiving-2026'));
+async function asUser(id){await db.exec(`reset role; set role authenticated; set request.jwt.claim.sub='${id}';`)}
+const setup=async(id,airport='SNA')=>{await asUser(id);await db.query(`select public.complete_event_setup('winter-2026','Winter user','(202) 555-0100',$1::jsonb)`,[JSON.stringify([{direction:'outbound',airport,date:'2099-12-18',time:'12:00'}])])};
+await asUser(ids[0]);
+assert.equal((await db.query('select public.has_setup() as ok')).rows[0].ok,false);
+assert.equal((await db.query('select * from public.ride_board')).rows.length,0);
+await setup(ids[0]);
+assert.equal((await db.query('select public.has_setup() as ok')).rows[0].ok,true);
+await setup(ids[1],'BUR');
+await asUser(ids[0]);
+assert.equal((await db.query('select * from public.ride_board')).rows.length,2);
+assert.equal((await db.query("select * from public.rides where user_id<>auth.uid() and event_id='thanksgiving-2026'")).rows.length,0);
+assert.equal((await db.query("update public.rides set status='canceled' where event_id='thanksgiving-2026' returning id")).rows.length,0);
+assert.equal((await db.query("update public.rides set status='canceled' where user_id<>auth.uid() returning id")).rows.length,0);
+await db.exec("update public.rides set status='canceled' where user_id=auth.uid() and event_id='winter-2026'");
+assert.equal((await db.query('select public.has_setup() as ok')).rows[0].ok,true);
+await db.exec("update public.rides set status='looking' where user_id=auth.uid() and event_id='winter-2026'");
+// Adding the skipped return leg uses the exact frontend conflict target.
+await db.query(`insert into public.rides(user_id,event_id,direction,airport,date,time) values(auth.uid(),'winter-2026','inbound','ONT','2099-01-17','00:00') on conflict(user_id,event_id,direction) do update set time=excluded.time`);
+await db.exec('reset role');
+assert.equal((await db.query("select count(*)::int n from public.rides where event_id='thanksgiving-2026'")).rows[0].n,2);
+assert.equal((await db.query("select count(*)::int n from public.rides where event_id='winter-2026'")).rows[0].n,3);
+await db.close();
+const fresh=new PGlite();await fresh.exec(bootstrap);await fresh.exec(schema);await fresh.close();
+console.log('PASS: archive preserved, migration rerunnable, event isolation, onboarding, contact reuse, cancel/restore, return-leg upsert');
