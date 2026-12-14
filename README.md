@@ -1,8 +1,8 @@
 # CMC Airport Ride Buddies
-React + Vite frontend with Supabase Google login and Postgres RLS. Independent of the preview host; deploy `dist` on Cloudflare Pages or Vercel.
+React + Vite frontend with Supabase Google login and Postgres RLS. Hosted on Cloudflare Workers using the existing GitHub integration.
 
 ## Review the demo
-Without environment variables, the app offers a clearly labeled local demo. Sample contacts use fictional numbers and example.com email addresses. Text and email actions do not launch messaging in demo. Demo state stays in the browser under `cmc-demo-v1`.
+Without environment variables, the app offers a clearly labeled local demo. Sample contacts use fictional numbers and example.com email addresses. Text and email actions do not launch messaging in demo. Demo state stays in the browser under `cmc-demo-winter-2026`.
 
 ## Connect live login and data
 1. Create a Supabase project. Run `supabase/schema.sql` once in SQL Editor.
@@ -21,7 +21,7 @@ The private ChatGPT-hosted preview is a design review, not the student rollout. 
 
 ## Implemented behavior
 - Onboarding with contact info and one or both flight legs; no school/luggage/terminal question.
-- Returning-user My rides; default inbound starting Nov 25, 2026 Pacific, outbound before.
+- Returning-user My rides; default inbound starting Jan 1, 2027 Pacific, outbound before.
 - Independently editable/cancelable/restorable trips and three availability options.
 - Same airport/direction, ±5 flight hours across midnight, ordered by difference. Broaden to all upcoming times. Past/full/canceled rides excluded. Available peer listings refresh every 30 seconds and on window focus.
 - Clickable US-formatted phone numbers open text drafts with relevant flight details and a login-protected trip-management link. A separate copy icon copies the formatted number. Sender reviews and sends manually.
@@ -30,10 +30,17 @@ The private ChatGPT-hosted preview is a design review, not the student rollout. 
 ## Before launch
 Live authentication, SQL policies, email delivery avoidance, and CMC administrator restrictions require a configured Supabase/Google project to verify. No credentials or real student data are included. Test messaging links on iOS, Android, and desktop: sms draft body handling varies by device. Confirm both legs, midnight matches, contact edits, full/canceled status, and cross-account access. Supabase Free may pause after inactivity; restore before the next event.
 
+## Winter break rollout (existing live database)
+1. Run **only** `supabase/migrations/20261214_winter_break_events.sql` in Supabase SQL Editor. Do not rerun the full schema on an existing project.
+2. Merge the winter-break branch into `main` immediately after SQL succeeds. Cloudflare’s existing Git integration will build and deploy it. The old client cannot post during this short transition because onboarding now uses event-specific uniqueness.
+3. Test a returning CMC account: saved name/phone, blank winter flights, post one leg, skip an unbooked return, then add the return later. Confirm another CMC account sees matching winter listings.
+
+The SQL transaction tags existing rides `thanksgiving-2026`, keeps all existing ride IDs/details/statuses and profiles, and creates active `winter-2026`. Archived rides are excluded from the live board and cannot be edited by student clients. Matching and database policies isolate events. Browsing requires a trip in the current event; canceling both trips still preserves eligibility for that event. All four airports are supported. No email is sent automatically.
+
 ## Later events
-Update the event title/copy, default form dates and default-tab boundary in `src/main.jsx`. This version intentionally has one record per student per direction; use a fresh project or archive/reset event records before another break.
+Event configuration is in `src/events.js`; January 1 is the provisional Pacific date when the return tab becomes the default. Both tabs always remain accessible. Flight dates have no restrictive event window, and new flight fields start blank. Demo dates are fictional examples, not school calendar dates.
 
-## Add SNA and BUR to an existing database
-Supported airports: LAX, ONT, SNA (John Wayne Airport), and BUR (Hollywood Burbank Airport).
+For a future break, create a new `ride_events` row, atomically deactivate the previous event and activate the new event, and update `src/events.js`, event copy, and demo data in the same rollout. Trips are unique per student, event, and direction. Accounts and contact details persist across events.
 
-For an existing Supabase project, run `supabase/migrations/20261118_add_sna_bur_airports.sql` in SQL Editor. It only expands the airport CHECK constraint; it does not update or delete ride rows, profiles, policies, or workflow. Do not rerun the full setup schema. New projects can use the updated `supabase/schema.sql`.
+## Validation
+`npm test` checks matching isolation, all four airports, cross-midnight windows, fresh-event onboarding, and the default tab boundary. `npm run test:db` runs the real SQL migration on embedded PostgreSQL with synthetic auth data, verifies that archived data is unchanged, and exercises onboarding/RLS/cancel/restore/adding a return leg. `npm run build` produces the Vite bundle.
